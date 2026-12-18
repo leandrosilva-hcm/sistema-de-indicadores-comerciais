@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import {
 import Link from "next/link";
 
 async function TimelineDataLoader() {
+  await connection();
   const interactions = await prisma.interactionLog.findMany({
     orderBy: { interactionDate: "desc" },
     include: {

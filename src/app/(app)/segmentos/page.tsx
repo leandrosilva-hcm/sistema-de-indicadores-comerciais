@@ -1,8 +1,10 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { SegmentsView } from "@/components/segments/segments-view";
 
 async function SegmentsDataLoader() {
+  await connection();
   const [segments, users] = await Promise.all([
     prisma.marketSegment.findMany({
       orderBy: { name: "asc" },

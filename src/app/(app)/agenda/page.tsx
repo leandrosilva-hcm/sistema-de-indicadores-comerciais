@@ -1,8 +1,10 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { AgendaView } from "@/components/agenda/agenda-view";
 
 async function AgendaDataLoader() {
+  await connection();
   const [rawTasks, users] = await Promise.all([
     prisma.taskSchedule.findMany({
       orderBy: { dueDate: "asc" },

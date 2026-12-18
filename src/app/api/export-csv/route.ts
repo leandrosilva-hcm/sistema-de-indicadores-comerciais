@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import * as XLSX from "xlsx";
 import { KANBAN_STAGES } from "@/types/kanban";
 
 export async function GET(request: Request) {
+  await connection();
   try {
     const { searchParams } = new URL(request.url);
     const type = searchParams.get("type") || "projects"; // 'projects', 'contacts', 'interactions'

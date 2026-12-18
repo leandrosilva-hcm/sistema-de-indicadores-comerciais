@@ -1,9 +1,11 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureClientsBackfilled } from "@/lib/clients-sync";
 import { ClientsView } from "@/components/clients/clients-view";
 
 async function ClientsDataLoader() {
+  await connection();
   await ensureClientsBackfilled();
 
   const [rawClients, users, segments] = await Promise.all([

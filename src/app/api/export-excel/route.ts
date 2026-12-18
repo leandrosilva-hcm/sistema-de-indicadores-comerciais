@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import * as XLSX from "xlsx";
 import { KANBAN_STAGES } from "@/types/kanban";
 
 export async function GET() {
+  await connection();
   try {
     // 1. Consulta completa aos dados do banco
     const [projects, contacts, interactions] = await Promise.all([

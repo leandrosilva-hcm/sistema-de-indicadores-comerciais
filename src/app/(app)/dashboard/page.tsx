@@ -1,8 +1,10 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 
 async function DashboardDataLoader() {
+  await connection();
   const [rawProjects, rawInteractions, users, segments] = await Promise.all([
     prisma.project.findMany({
       orderBy: { createdAt: "desc" },

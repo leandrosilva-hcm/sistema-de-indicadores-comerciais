@@ -1,10 +1,17 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ensureClientsBackfilled } from "@/lib/clients-sync";
 import { ClientDetailView } from "@/components/clients/client-detail-view";
 
-async function ClientDetailLoader({ id }: { id: string }) {
+async function ClientDetailLoader({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  await connection();
+  const { id } = await params;
   await ensureClientsBackfilled();
 
   const [client, users, segments, allClientsRaw] = await Promise.all([
@@ -177,16 +184,15 @@ function ClientDetailSkeleton() {
   );
 }
 
-export default async function ClientDetailPage({
+export default function ClientDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
   return (
     <div className="min-h-full flex flex-col space-y-4">
       <Suspense fallback={<ClientDetailSkeleton />}>
-        <ClientDetailLoader id={id} />
+        <ClientDetailLoader params={params} />
       </Suspense>
     </div>
   );

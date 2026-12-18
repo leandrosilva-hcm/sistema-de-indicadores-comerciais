@@ -1,10 +1,12 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureClientsBackfilled } from "@/lib/clients-sync";
 import { KanbanBoard } from "@/components/kanban/kanban-board";
 import { KanbanProject, ClientOption } from "@/types/kanban";
 
 async function KanbanDataLoader() {
+  await connection();
   await ensureClientsBackfilled();
 
   const [rawProjects, users, segments, rawClients] = await Promise.all([

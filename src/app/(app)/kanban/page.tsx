@@ -1,10 +1,13 @@
 import { Suspense } from "react";
 import { prisma } from "@/lib/prisma";
+import { ensureClientsBackfilled } from "@/lib/clients-sync";
 import { KanbanBoard } from "@/components/kanban/kanban-board";
-import { KanbanProject } from "@/types/kanban";
+import { KanbanProject, ClientOption } from "@/types/kanban";
 
 async function KanbanDataLoader() {
-  const [rawProjects, users, segments] = await Promise.all([
+  await ensureClientsBackfilled();
+
+  const [rawProjects, users, segments, rawClients] = await Promise.all([
     prisma.project.findMany({
       include: {
         owner: { select: { id: true, name: true, email: true } },
@@ -27,7 +30,7 @@ async function KanbanDataLoader() {
           },
         },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ position: "asc" }, { createdAt: "desc" }],
     }),
     prisma.user.findMany({
       orderBy: { name: "asc" },
@@ -37,6 +40,27 @@ async function KanbanDataLoader() {
       where: { active: true },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
+    }),
+    prisma.client.findMany({
+      orderBy: { name: "asc" },
+      select: {
+        id: true,
+        name: true,
+        segmentId: true,
+        contacts: {
+          orderBy: [{ isCentralized: "desc" }, { name: "asc" }],
+          select: {
+            id: true,
+            name: true,
+            decisionRole: true,
+            department: true,
+            email: true,
+            phone: true,
+            isCentralized: true,
+            projectId: true,
+          },
+        },
+      },
     }),
   ]);
 
@@ -51,11 +75,14 @@ async function KanbanDataLoader() {
     })),
   }));
 
+  const clients: ClientOption[] = rawClients;
+
   return (
     <KanbanBoard
       initialProjects={projects}
       users={users}
       segments={segments}
+      clients={clients}
     />
   );
 }

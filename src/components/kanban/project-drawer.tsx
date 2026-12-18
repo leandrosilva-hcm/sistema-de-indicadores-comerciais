@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useTransition } from "react";
+import Link from "next/link";
 import {
   getProjectDetails,
   createInteractionWithReaction,
@@ -8,6 +9,7 @@ import {
   updateProjectDetails,
   deleteProject,
 } from "@/app/actions/projects";
+import { toggleContactScope } from "@/app/actions/clients";
 import { FilterUser, FilterSegment, KANBAN_STAGES } from "@/types/kanban";
 import {
   maskCurrency,
@@ -44,6 +46,8 @@ import {
   Edit3,
   Check,
   Trash2,
+  ExternalLink,
+  Globe,
 } from "lucide-react";
 
 interface ProjectDrawerProps {
@@ -53,6 +57,7 @@ interface ProjectDrawerProps {
   users: FilterUser[];
   segments?: FilterSegment[];
   onProjectUpdated?: (deletedProjectId?: string) => void;
+  onNewProjectForClient?: (clientId: string | null, companyName: string) => void;
 }
 
 export function ProjectDrawer({
@@ -62,9 +67,11 @@ export function ProjectDrawer({
   users,
   segments,
   onProjectUpdated,
+  onNewProjectForClient,
 }: ProjectDrawerProps) {
   const [loading, setLoading] = useState(false);
   const [projectData, setProjectData] = useState<any>(null);
+  const [otherClientContacts, setOtherClientContacts] = useState<any[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Formulário de Nova Interação
@@ -85,6 +92,7 @@ export function ProjectDrawer({
   const [newContactPhone, setNewContactPhone] = useState("");
   const [newContactDepartment, setNewContactDepartment] = useState("");
   const [newContactRole, setNewContactRole] = useState("");
+  const [newContactIsCentralized, setNewContactIsCentralized] = useState(false);
 
   // Edição de Metadados do Projeto
   const [isEditingProject, setIsEditingProject] = useState(false);
@@ -110,6 +118,7 @@ export function ProjectDrawer({
       const res = await getProjectDetails(id);
       if (res.success && res.project) {
         setProjectData(res.project);
+        setOtherClientContacts(res.otherClientContacts || []);
         setAuthorId(res.project.ownerId);
         setNextActionAssignedTo(res.project.ownerId);
         setEditCompanyName(res.project.companyName);
@@ -266,6 +275,7 @@ export function ProjectDrawer({
         phone: newContactPhone,
         department: newContactDepartment,
         decisionRole: newContactRole,
+        isCentralized: newContactIsCentralized,
       });
 
       if (res.success) {
@@ -274,11 +284,25 @@ export function ProjectDrawer({
         setNewContactPhone("");
         setNewContactDepartment("");
         setNewContactRole("");
+        setNewContactIsCentralized(false);
         setShowAddContact(false);
         await loadProject(projectId);
         onProjectUpdated?.();
       } else {
         alert(res.error || "Erro ao salvar contato.");
+      }
+    });
+  };
+
+  const handleToggleContactScope = (contactId: string, nextCentralized: boolean) => {
+    if (!projectId) return;
+    startTransition(async () => {
+      const res = await toggleContactScope(contactId, nextCentralized);
+      if (res.success) {
+        await loadProject(projectId);
+        onProjectUpdated?.();
+      } else {
+        alert(res.error || "Erro ao atualizar abrangência do contato.");
       }
     });
   };
@@ -348,11 +372,23 @@ export function ProjectDrawer({
           <div className="border-b border-border p-5 bg-card/60 backdrop-blur-xs">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="flex items-center gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    <Building2 className="size-3.5 text-primary/70" />
-                    {projectData?.companyName || "Carregando..."}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  {projectData?.clientId ? (
+                    <Link
+                      href={`/clientes/${projectData.clientId}`}
+                      className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-[#dc911b] uppercase tracking-wider transition-colors"
+                      title="Ver perfil, obras e histórico completo deste cliente"
+                    >
+                      <Building2 className="size-3.5 text-primary/70" />
+                      {projectData.companyName}
+                      <ExternalLink className="size-3 opacity-70" />
+                    </Link>
+                  ) : (
+                    <span className="flex items-center gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      <Building2 className="size-3.5 text-primary/70" />
+                      {projectData?.companyName || "Carregando..."}
+                    </span>
+                  )}
                   {projectData?.segment && (
                     <Badge variant="outline" className="text-[10px]">
                       {projectData.segment.name}
@@ -369,6 +405,38 @@ export function ProjectDrawer({
                 <h2 className="text-lg font-bold text-foreground leading-snug line-clamp-2">
                   {projectData?.projectName || "Detalhes do Projeto"}
                 </h2>
+                {projectData?.clientId && (
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <Link href={`/clientes/${projectData.clientId}`}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        className="text-[11px] gap-1 h-6 cursor-pointer"
+                      >
+                        <Building2 className="size-3 text-[#dc911b]" />
+                        Ver Histórico do Cliente
+                      </Button>
+                    </Link>
+                    {onNewProjectForClient && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() =>
+                          onNewProjectForClient(
+                            projectData.clientId,
+                            projectData.companyName
+                          )
+                        }
+                        className="text-[11px] gap-1 h-6 border-[#dc911b]/40 text-[#9a600a] dark:text-[#f3b558] hover:bg-[#dc911b]/10 cursor-pointer"
+                      >
+                        <Plus className="size-3" />
+                        Nova Obra neste Cliente
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <Button
@@ -711,6 +779,17 @@ export function ProjectDrawer({
                             className="h-8 text-xs bg-background"
                           />
                         </div>
+                        <label className="col-span-2 flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer pt-1">
+                          <input
+                            type="checkbox"
+                            checked={newContactIsCentralized}
+                            onChange={(e) => setNewContactIsCentralized(e.target.checked)}
+                            className="rounded border-input size-3.5 text-primary focus:ring-primary cursor-pointer"
+                          />
+                          <span>
+                            Compras centralizada: tornar <strong>Corporativo</strong> (visível em todas as obras de {projectData.companyName})
+                          </span>
+                        </label>
                       </div>
                       <div className="flex justify-end gap-2 pt-1">
                         <Button
@@ -736,33 +815,57 @@ export function ProjectDrawer({
                           key={c.id}
                           className="p-2.5 rounded-lg border border-border/70 bg-background flex flex-col gap-1 text-xs"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-1.5">
                             <span className="font-semibold text-foreground truncate">
                               {c.name}
                             </span>
-                            {c.decisionRole && (
-                              <Badge variant="outline" className="text-[9px] px-1 py-0">
-                                {c.decisionRole}
-                              </Badge>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {c.isCentralized && (
+                                <Badge className="bg-[#dc911b]/15 text-[#9a600a] dark:text-[#f3b558] border-[#dc911b]/30 text-[9px] px-1 py-0 gap-0.5">
+                                  <Globe className="size-2.5" />
+                                  Corp.
+                                </Badge>
+                              )}
+                              {c.decisionRole && (
+                                <Badge variant="outline" className="text-[9px] px-1 py-0">
+                                  {c.decisionRole}
+                                </Badge>
+                              )}
+                            </div>
                           </div>
                           {c.department && (
                             <span className="text-[11px] text-muted-foreground">
                               {c.department}
                             </span>
                           )}
-                          <div className="flex items-center gap-3 text-[10px] text-muted-foreground pt-1 border-t border-border/40">
-                            {c.phone && (
-                              <span className="flex items-center gap-1">
-                                <Phone className="size-2.5" />
-                                {c.phone}
-                              </span>
-                            )}
-                            {c.email && (
-                              <span className="flex items-center gap-1 truncate">
-                                <Mail className="size-2.5" />
-                                {c.email}
-                              </span>
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground pt-1 border-t border-border/40">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {c.phone && (
+                                <span className="flex items-center gap-1 shrink-0">
+                                  <Phone className="size-2.5" />
+                                  {c.phone}
+                                </span>
+                              )}
+                              {c.email && (
+                                <span className="flex items-center gap-1 truncate">
+                                  <Mail className="size-2.5 shrink-0" />
+                                  {c.email}
+                                </span>
+                              )}
+                            </div>
+                            {projectData.clientId && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleContactScope(c.id, !c.isCentralized)}
+                                className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline shrink-0 cursor-pointer"
+                                title={
+                                  c.isCentralized
+                                    ? "Restringir este contato apenas à obra"
+                                    : "Tornar contato corporativo (visível em todas as obras deste cliente)"
+                                }
+                              >
+                                {c.isCentralized ? "Só esta obra" : "Tornar Corp."}
+                              </button>
                             )}
                           </div>
                         </div>
@@ -772,6 +875,35 @@ export function ProjectDrawer({
                     <p className="text-xs text-muted-foreground italic">
                       Nenhum decisor cadastrado ainda. Clique em "+ Novo Contato" acima.
                     </p>
+                  )}
+
+                  {/* Contatos de outras obras/plantas do mesmo cliente */}
+                  {otherClientContacts.length > 0 && (
+                    <div className="pt-2 border-t border-border/50 space-y-1.5">
+                      <span className="text-[11px] font-semibold text-muted-foreground block">
+                        Contatos mapeados em outras obras de {projectData.companyName}:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {otherClientContacts.map((oc: any) => (
+                          <button
+                            key={oc.id}
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleToggleContactScope(oc.id, true)}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-border bg-muted/40 hover:bg-[#dc911b]/15 hover:border-[#dc911b]/40 text-[11px] text-foreground transition-colors cursor-pointer"
+                            title={`Reaproveitar ${oc.name} (origem: ${oc.project?.projectName || "outra obra"}) como contato corporativo`}
+                          >
+                            <Plus className="size-3 text-[#dc911b]" />
+                            <span className="font-medium">{oc.name}</span>
+                            {oc.project?.projectName && (
+                              <span className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                                ({oc.project.projectName})
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
 

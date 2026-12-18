@@ -8,23 +8,26 @@ import {
   KanbanProject,
   FilterUser,
   FilterSegment,
+  ClientOption,
 } from "@/types/kanban";
 import { KanbanColumn } from "./kanban-column";
 import { KanbanFilters } from "./kanban-filters";
 import { ProjectDrawer } from "./project-drawer";
 import { NewProjectDialog } from "./new-project-dialog";
-import { updateProjectStage } from "@/app/actions/projects";
+import { reorderKanbanProjects } from "@/app/actions/projects";
 
 interface KanbanBoardProps {
   initialProjects: KanbanProject[];
   users: FilterUser[];
   segments: FilterSegment[];
+  clients?: ClientOption[];
 }
 
 export function KanbanBoard({
   initialProjects,
   users,
   segments,
+  clients = [],
 }: KanbanBoardProps) {
   const router = useRouter();
   const [projects, setProjects] = useState<KanbanProject[]>(initialProjects);
@@ -32,16 +35,26 @@ export function KanbanBoard({
   const [selectedSegment, setSelectedSegment] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isMounted, setIsMounted] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
   // Drawer lateral interativo (Etapa 4)
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
+  const [newProjectClientPrefill, setNewProjectClientPrefill] = useState<{
+    clientId: string | null;
+    companyName: string;
+  } | null>(null);
 
-  // Prevent SSR hydration mismatch for drag-and-drop
+  // Prevent SSR hydration mismatch for drag-and-drop & suporte a ?projectId=
   useEffect(() => {
     setIsMounted(true);
+    const params = new URLSearchParams(window.location.search);
+    const pid = params.get("projectId");
+    if (pid) {
+      setSelectedProjectId(pid);
+      setIsDrawerOpen(true);
+    }
   }, []);
 
   // Sync when initialProjects updates
@@ -79,7 +92,7 @@ export function KanbanBoard({
     );
   }, [filteredProjects]);
 
-  // Group filtered projects by stage
+  // Group filtered projects by stage, sorted by explicit position
   const projectsByStage = useMemo(() => {
     const map: Record<string, KanbanProject[]> = {};
     for (const stage of KANBAN_STAGES) {
@@ -93,10 +106,16 @@ export function KanbanBoard({
         map[KANBAN_STAGES[0].id].push(project);
       }
     }
+    for (const stage of KANBAN_STAGES) {
+      map[stage.id].sort((a, b) => {
+        if (a.position !== b.position) return a.position - b.position;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+    }
     return map;
   }, [filteredProjects]);
 
-  // Handle Drag & Drop
+  // Handle Drag & Drop (reordering within same column or moving across columns)
   const handleDragEnd = async (result: DropResult) => {
     const { source, destination, draggableId } = result;
 
@@ -111,36 +130,108 @@ export function KanbanBoard({
     const sourceStage = source.droppableId;
     const destStage = destination.droppableId;
 
-    // Previous state for rollback
+    const movedProject = projects.find((p) => p.id === draggableId);
+    if (!movedProject) return;
+
     const previousProjects = [...projects];
 
-    // Optimistically update projects state
-    setProjects((prev) => {
-      const updated = prev.map((proj) => {
-        if (proj.id === draggableId) {
-          return {
-            ...proj,
-            stage: destStage,
-            updatedAt: new Date(),
-          };
-        }
-        return proj;
+    const sortStage = (list: KanbanProject[]) =>
+      [...list].sort((a, b) => {
+        if (a.position !== b.position) return a.position - b.position;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
-      return updated;
+
+    // Full lists (across filters) so hidden projects preserve relative order
+    const destWithoutMoved = sortStage(
+      projects.filter((p) => p.stage === destStage && p.id !== draggableId)
+    );
+    const sourceWithoutMoved =
+      sourceStage === destStage
+        ? destWithoutMoved
+        : sortStage(
+            projects.filter((p) => p.stage === sourceStage && p.id !== draggableId)
+          );
+
+    const visibleDestWithoutMoved = (projectsByStage[destStage] || []).filter(
+      (p) => p.id !== draggableId
+    );
+
+    let insertIndex = destWithoutMoved.length;
+    if (visibleDestWithoutMoved.length === 0) {
+      insertIndex = 0;
+    } else if (destination.index <= 0) {
+      const firstIdx = destWithoutMoved.findIndex(
+        (p) => p.id === visibleDestWithoutMoved[0].id
+      );
+      insertIndex = firstIdx !== -1 ? firstIdx : 0;
+    } else if (destination.index >= visibleDestWithoutMoved.length) {
+      const lastVisible =
+        visibleDestWithoutMoved[visibleDestWithoutMoved.length - 1];
+      const lastIdx = destWithoutMoved.findIndex((p) => p.id === lastVisible.id);
+      insertIndex = lastIdx !== -1 ? lastIdx + 1 : destWithoutMoved.length;
+    } else {
+      const neighborId = visibleDestWithoutMoved[destination.index].id;
+      const neighborIdx = destWithoutMoved.findIndex((p) => p.id === neighborId);
+      insertIndex =
+        neighborIdx !== -1 ? neighborIdx : destWithoutMoved.length;
+    }
+
+    const updatedMoved: KanbanProject = {
+      ...movedProject,
+      stage: destStage,
+      updatedAt: sourceStage !== destStage ? new Date() : movedProject.updatedAt,
+    };
+
+    const newDestList = [...destWithoutMoved];
+    newDestList.splice(insertIndex, 0, updatedMoved);
+
+    const positionMap = new Map<string, { stage: string; position: number; updatedAt?: string | Date }>();
+    newDestList.forEach((p, idx) => {
+      positionMap.set(p.id, {
+        stage: destStage,
+        position: idx,
+        ...(p.id === draggableId ? { updatedAt: updatedMoved.updatedAt } : {}),
+      });
     });
 
-    // If stage actually changed, persist in database via Server Action
     if (sourceStage !== destStage) {
-      startTransition(async () => {
-        const res = await updateProjectStage(draggableId, destStage);
-        if (!res.success) {
-          console.error("Erro ao salvar nova etapa:", res.error);
-          // Rollback on failure
-          setProjects(previousProjects);
-          alert("Não foi possível atualizar a etapa no servidor. Revertendo...");
-        }
+      sourceWithoutMoved.forEach((p, idx) => {
+        positionMap.set(p.id, { stage: sourceStage, position: idx });
       });
     }
+
+    // Optimistically update projects state
+    setProjects((prev) =>
+      prev.map((proj) => {
+        const update = positionMap.get(proj.id);
+        if (!update) return proj;
+        return {
+          ...proj,
+          stage: update.stage,
+          position: update.position,
+          ...(update.updatedAt ? { updatedAt: update.updatedAt } : {}),
+        };
+      })
+    );
+
+    const destOrderedIds = newDestList.map((p) => p.id);
+    const sourceOrderedIds =
+      sourceStage !== destStage ? sourceWithoutMoved.map((p) => p.id) : undefined;
+
+    startTransition(async () => {
+      const res = await reorderKanbanProjects({
+        projectId: draggableId,
+        sourceStage,
+        destStage,
+        destOrderedIds,
+        sourceOrderedIds,
+      });
+      if (!res.success) {
+        console.error("Erro ao salvar nova ordem dos cards:", res.error);
+        setProjects(previousProjects);
+        alert("Não foi possível salvar a nova ordem no servidor. Revertendo...");
+      }
+    });
   };
 
   const handleCardClick = (project: KanbanProject) => {
@@ -174,7 +265,10 @@ export function KanbanBoard({
         onSegmentChange={setSelectedSegment}
         onSearchChange={setSearchQuery}
         onReset={handleResetFilters}
-        onNewProjectClick={() => setIsNewProjectOpen(true)}
+        onNewProjectClick={() => {
+          setNewProjectClientPrefill(null);
+          setIsNewProjectOpen(true);
+        }}
         totalProjects={projects.length}
         filteredCount={filteredProjects.length}
         totalPipelineValue={totalPipelineValue}
@@ -213,14 +307,25 @@ export function KanbanBoard({
         users={users}
         segments={segments}
         onProjectUpdated={handleProjectUpdated}
+        onNewProjectForClient={(clientId, companyName) => {
+          setIsDrawerOpen(false);
+          setNewProjectClientPrefill({ clientId, companyName });
+          setIsNewProjectOpen(true);
+        }}
       />
 
       {/* Modal de Criação de Projeto (RF01) */}
       <NewProjectDialog
         isOpen={isNewProjectOpen}
-        onClose={() => setIsNewProjectOpen(false)}
+        onClose={() => {
+          setIsNewProjectOpen(false);
+          setNewProjectClientPrefill(null);
+        }}
         users={users}
         segments={segments}
+        clients={clients}
+        defaultClientId={newProjectClientPrefill?.clientId ?? null}
+        defaultCompanyName={newProjectClientPrefill?.companyName ?? ""}
         onProjectCreated={handleProjectUpdated}
       />
     </div>

@@ -6,6 +6,7 @@ import Image from "next/image";
 import {
   LayoutDashboard,
   Kanban,
+  Building2,
   Clock,
   CalendarDays,
   Settings2,
@@ -21,6 +22,11 @@ const navItems = [
     label: "Kanban",
     href: "/kanban",
     icon: Kanban,
+  },
+  {
+    label: "Clientes",
+    href: "/clientes",
+    icon: Building2,
   },
   {
     label: "Linha do Tempo",
@@ -91,11 +97,11 @@ export function Sidebar() {
               key={item.href}
               href={item.href}
               className={cn(
-                "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150",
+                "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 ease-out",
                 isActive
-                  ? "bg-[#dc911b] text-black font-semibold shadow-xs"
-                  : "text-zinc-400 hover:bg-zinc-900/90 hover:text-white",
-                collapsed && "justify-center px-2"
+                  ? "bg-[#dc911b] text-black font-semibold shadow-sm"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-white hover:translate-x-0.5",
+                collapsed && "justify-center px-2 hover:translate-x-0 hover:scale-105"
               )}
               title={collapsed ? item.label : undefined}
             >

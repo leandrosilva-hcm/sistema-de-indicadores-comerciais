@@ -72,9 +72,11 @@ export type ProjectInteraction = {
 
 export type KanbanProject = {
   id: string;
+  clientId: string | null;
   companyName: string;
   projectName: string;
   stage: string;
+  position: number;
   estimatedValue: number | null;
   bidInvitationForecast: string | Date | null;
   createdAt: string | Date;
@@ -105,5 +107,23 @@ export type FilterUser = {
 export type FilterSegment = {
   id: string;
   name: string;
+};
+
+export type ClientContactOption = {
+  id: string;
+  name: string;
+  decisionRole: string | null;
+  department: string | null;
+  email: string | null;
+  phone: string | null;
+  isCentralized: boolean;
+  projectId: string | null;
+};
+
+export type ClientOption = {
+  id: string;
+  name: string;
+  segmentId: string | null;
+  contacts: ClientContactOption[];
 };
 

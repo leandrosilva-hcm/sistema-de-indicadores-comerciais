@@ -18,6 +18,7 @@ export async function GET() {
       prisma.clientContact.findMany({
         orderBy: { name: "asc" },
         include: {
+          client: { select: { name: true } },
           project: { select: { companyName: true, projectName: true } },
         },
       }),
@@ -95,8 +96,10 @@ export async function GET() {
     // 3. Montagem da Aba 2: Banco de Decisores e Contatos
     const sheet2Data = contacts.map((c) => ({
       "Nome do Decisor": c.name,
-      "Empresa": c.project.companyName,
-      "Projeto Vinculado": c.project.projectName,
+      "Empresa": c.client?.name || c.project?.companyName || "Não informada",
+      "Projeto Vinculado": c.isCentralized
+        ? "Corporativo (Todas as Obras)"
+        : c.project?.projectName || "Sem vínculo",
       "Departamento / Setor": c.department || "Não informado",
       "Papel na Decisão": c.decisionRole || "Stakeholder",
       "E-mail": c.email || "Não informado",

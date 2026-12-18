@@ -125,10 +125,10 @@ export function KanbanFilters({
           {onNewProjectClick && (
             <Button
               onClick={onNewProjectClick}
-              size="xs"
-              className="gap-1 font-semibold text-xs cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
+              size="lg"
+              className="h-9 px-4 gap-1.5 font-semibold text-sm cursor-pointer"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-4" />
               Novo Projeto
             </Button>
           )}

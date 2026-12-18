@@ -10,6 +10,7 @@ async function main() {
   await prisma.interactionLog.deleteMany();
   await prisma.clientContact.deleteMany();
   await prisma.project.deleteMany();
+  await prisma.client.deleteMany();
   await prisma.marketSegment.deleteMany();
   await prisma.user.deleteMany();
 
@@ -458,17 +459,31 @@ async function main() {
   for (const pData of projectsData) {
     const { contacts, interactions, ...projectFields } = pData;
 
-    // Criar o projeto
-    const project = await prisma.project.create({
-      data: projectFields,
+    // Criar ou localizar o Cliente (Empresa)
+    const client = await prisma.client.upsert({
+      where: { name: projectFields.companyName },
+      update: {},
+      create: {
+        name: projectFields.companyName,
+        segmentId: projectFields.segmentId,
+      },
     });
 
-    // Criar os contatos do projeto
+    // Criar o projeto vinculado ao Cliente
+    const project = await prisma.project.create({
+      data: {
+        ...projectFields,
+        clientId: client.id,
+      },
+    });
+
+    // Criar os contatos do projeto vinculados ao Cliente
     const createdContacts: Record<string, string> = {};
     for (const c of contacts) {
       const contact = await prisma.clientContact.create({
         data: {
           ...c,
+          clientId: client.id,
           projectId: project.id,
         },
       });

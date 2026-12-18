@@ -27,11 +27,73 @@ export async function updateProjectStage(projectId: string, newStage: string) {
   }
 }
 
+export type ReorderKanbanInput = {
+  projectId: string;
+  sourceStage: string;
+  destStage: string;
+  destOrderedIds: string[];
+  sourceOrderedIds?: string[];
+};
+
+export async function reorderKanbanProjects(data: ReorderKanbanInput) {
+  try {
+    const { projectId, sourceStage, destStage, destOrderedIds, sourceOrderedIds } = data;
+    const stageChanged = sourceStage !== destStage;
+
+    await prisma.$transaction(async (tx) => {
+      if (stageChanged) {
+        await tx.project.update({
+          where: { id: projectId },
+          data: {
+            stage: destStage,
+            updatedAt: new Date(),
+          },
+        });
+      }
+
+      await Promise.all(
+        destOrderedIds.map((id, idx) =>
+          tx.project.update({
+            where: { id },
+            data: { position: idx },
+          })
+        )
+      );
+
+      if (stageChanged && sourceOrderedIds && sourceOrderedIds.length > 0) {
+        await Promise.all(
+          sourceOrderedIds.map((id, idx) =>
+            tx.project.update({
+              where: { id },
+              data: { position: idx },
+            })
+          )
+        );
+      }
+    });
+
+    try {
+      revalidatePath("/kanban");
+      if (stageChanged) {
+        revalidatePath("/dashboard");
+      }
+    } catch {
+      // Ignora se invocado fora do contexto de requisição HTTP do Next.js
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("Erro ao reordenar cards do Kanban:", error);
+    return { success: false, error: "Falha ao salvar a nova ordem dos cards." };
+  }
+}
+
 export async function getProjectDetails(projectId: string) {
   try {
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       include: {
+        client: { select: { id: true, name: true, segmentId: true } },
         owner: { select: { id: true, name: true, email: true, role: true } },
         segment: { select: { id: true, name: true } },
         contacts: {
@@ -67,7 +129,44 @@ export async function getProjectDetails(projectId: string) {
       return { success: false, error: "Projeto não encontrado." };
     }
 
-    return { success: true, project };
+    let visibleContacts = project.contacts;
+    let otherClientContacts: Array<{
+      id: string;
+      name: string;
+      email: string | null;
+      phone: string | null;
+      department: string | null;
+      decisionRole: string | null;
+      isCentralized: boolean;
+      projectId: string | null;
+      project: { id: string; projectName: string } | null;
+    }> = [];
+
+    if (project.clientId) {
+      const allClientContacts = await prisma.clientContact.findMany({
+        where: { clientId: project.clientId },
+        orderBy: [{ isCentralized: "desc" }, { createdAt: "desc" }],
+        include: {
+          project: { select: { id: true, projectName: true } },
+        },
+      });
+
+      visibleContacts = allClientContacts.filter(
+        (c) => c.projectId === project.id || c.isCentralized
+      );
+      otherClientContacts = allClientContacts.filter(
+        (c) => c.projectId !== project.id && !c.isCentralized
+      );
+    }
+
+    return {
+      success: true,
+      project: {
+        ...project,
+        contacts: visibleContacts,
+      },
+      otherClientContacts,
+    };
   } catch (error) {
     console.error("Erro ao carregar detalhes do projeto:", error);
     return { success: false, error: "Erro ao consultar o banco de dados." };
@@ -179,6 +278,7 @@ export type CreateContactInput = {
   phone?: string;
   department?: string;
   decisionRole?: string;
+  isCentralized?: boolean;
 };
 
 export async function createClientContact(data: CreateContactInput) {
@@ -194,19 +294,30 @@ export async function createClientContact(data: CreateContactInput) {
       }
     }
 
+    const project = await prisma.project.findUnique({
+      where: { id: data.projectId },
+      select: { clientId: true },
+    });
+
     const contact = await prisma.clientContact.create({
       data: {
+        clientId: project?.clientId || null,
         projectId: data.projectId,
         name: data.name.trim(),
         email: data.email?.trim() || null,
         phone: data.phone?.trim() || null,
         department: data.department?.trim() || null,
         decisionRole: data.decisionRole?.trim() || null,
+        isCentralized: Boolean(data.isCentralized),
       },
     });
 
     try {
       revalidatePath("/kanban");
+      revalidatePath("/clientes");
+      if (project?.clientId) {
+        revalidatePath(`/clientes/${project.clientId}`);
+      }
     } catch {
       // context guard
     }
@@ -219,6 +330,7 @@ export async function createClientContact(data: CreateContactInput) {
 }
 
 export type CreateProjectInput = {
+  clientId?: string | null;
   companyName: string;
   projectName: string;
   segmentId?: string | null;
@@ -226,15 +338,17 @@ export type CreateProjectInput = {
   stage?: string;
   estimatedValue?: number | null;
   bidInvitationForecast?: string | null;
+  existingContactId?: string | null;
   initialContactName?: string | null;
   initialContactRole?: string | null;
   initialContactPhone?: string | null;
   initialContactEmail?: string | null;
+  initialContactIsCentralized?: boolean;
 };
 
 export async function createProject(data: CreateProjectInput) {
   try {
-    if (!data.companyName?.trim()) {
+    if (!data.clientId && !data.companyName?.trim()) {
       return { success: false, error: "Nome da empresa contratante é obrigatório." };
     }
     if (!data.projectName?.trim()) {
@@ -264,14 +378,54 @@ export async function createProject(data: CreateProjectInput) {
       }
     }
 
+    const targetStage = data.stage || "mapeamento_inicial";
+
     const created = await prisma.$transaction(async (tx) => {
+      // Resolve ou cria o Cliente (Empresa)
+      let resolvedClient: { id: string; name: string } | null = null;
+      if (data.clientId) {
+        resolvedClient = await tx.client.findUnique({
+          where: { id: data.clientId },
+          select: { id: true, name: true },
+        });
+      }
+
+      if (!resolvedClient) {
+        const cleanCompany = data.companyName.trim();
+        const allClients = await tx.client.findMany({
+          select: { id: true, name: true },
+        });
+        resolvedClient =
+          allClients.find(
+            (c) => c.name.trim().toLowerCase() === cleanCompany.toLowerCase()
+          ) ?? null;
+
+        if (!resolvedClient) {
+          resolvedClient = await tx.client.create({
+            data: {
+              name: cleanCompany,
+              segmentId: data.segmentId || null,
+            },
+            select: { id: true, name: true },
+          });
+        }
+      }
+
+      const minPos = await tx.project.aggregate({
+        where: { stage: targetStage },
+        _min: { position: true },
+      });
+      const initialPosition = minPos._min.position !== null ? minPos._min.position - 1 : 0;
+
       const project = await tx.project.create({
         data: {
-          companyName: data.companyName.trim(),
+          clientId: resolvedClient.id,
+          companyName: resolvedClient.name,
           projectName: data.projectName.trim(),
           segmentId: data.segmentId || null,
           ownerId: data.ownerId,
-          stage: data.stage || "mapeamento_inicial",
+          stage: targetStage,
+          position: initialPosition,
           estimatedValue: data.estimatedValue ? Number(data.estimatedValue) : null,
           bidInvitationForecast: data.bidInvitationForecast
             ? new Date(data.bidInvitationForecast)
@@ -279,14 +433,22 @@ export async function createProject(data: CreateProjectInput) {
         },
       });
 
-      if (data.initialContactName?.trim()) {
+      if (data.existingContactId) {
+        // Marca o contato reaproveitado como centralizado/corporativo para ficar disponível em todas as obras
+        await tx.clientContact.updateMany({
+          where: { id: data.existingContactId, clientId: resolvedClient.id },
+          data: { isCentralized: true },
+        });
+      } else if (data.initialContactName?.trim()) {
         await tx.clientContact.create({
           data: {
+            clientId: resolvedClient.id,
             projectId: project.id,
             name: data.initialContactName.trim(),
             decisionRole: data.initialContactRole?.trim() || "Decisor Principal",
             phone: data.initialContactPhone?.trim() || null,
             email: data.initialContactEmail?.trim() || null,
+            isCentralized: Boolean(data.initialContactIsCentralized),
           },
         });
       }
@@ -297,6 +459,10 @@ export async function createProject(data: CreateProjectInput) {
     try {
       revalidatePath("/kanban");
       revalidatePath("/dashboard");
+      revalidatePath("/clientes");
+      if (created.clientId) {
+        revalidatePath(`/clientes/${created.clientId}`);
+      }
     } catch {
       // guard
     }
@@ -335,10 +501,34 @@ export async function updateProjectDetails(data: UpdateProjectInput) {
       }
     }
 
+    let resolvedClientData: { clientId?: string; companyName?: string } = {};
+    if (data.companyName?.trim()) {
+      const cleanCompany = data.companyName.trim();
+      const allClients = await prisma.client.findMany({
+        select: { id: true, name: true },
+      });
+      let client = allClients.find(
+        (c) => c.name.trim().toLowerCase() === cleanCompany.toLowerCase()
+      );
+      if (!client) {
+        client = await prisma.client.create({
+          data: {
+            name: cleanCompany,
+            segmentId: data.segmentId || null,
+          },
+          select: { id: true, name: true },
+        });
+      }
+      resolvedClientData = {
+        clientId: client.id,
+        companyName: client.name,
+      };
+    }
+
     const updated = await prisma.project.update({
       where: { id: data.projectId },
       data: {
-        ...(data.companyName?.trim() && { companyName: data.companyName.trim() }),
+        ...resolvedClientData,
         ...(data.projectName?.trim() && { projectName: data.projectName.trim() }),
         ...(data.segmentId !== undefined && { segmentId: data.segmentId }),
         ...(data.ownerId && { ownerId: data.ownerId }),
@@ -360,6 +550,7 @@ export async function updateProjectDetails(data: UpdateProjectInput) {
       revalidatePath("/dashboard");
       revalidatePath("/agenda");
       revalidatePath("/timeline");
+      revalidatePath("/clientes");
     } catch {
       // guard
     }
@@ -382,8 +573,15 @@ export async function deleteProject(projectId: string) {
       await tx.taskSchedule.deleteMany({ where: { projectId } });
       // Exclui interações registradas no projeto
       await tx.interactionLog.deleteMany({ where: { projectId } });
-      // Exclui contatos/decisores do projeto
-      await tx.clientContact.deleteMany({ where: { projectId } });
+      // Preserva contatos corporativos/centralizados do cliente desvinculando-os do projeto
+      await tx.clientContact.updateMany({
+        where: { projectId, isCentralized: true },
+        data: { projectId: null },
+      });
+      // Exclui contatos exclusivos deste projeto
+      await tx.clientContact.deleteMany({
+        where: { projectId, isCentralized: false },
+      });
       // Exclui o projeto
       await tx.project.delete({ where: { id: projectId } });
     });
@@ -393,6 +591,7 @@ export async function deleteProject(projectId: string) {
       revalidatePath("/dashboard");
       revalidatePath("/agenda");
       revalidatePath("/timeline");
+      revalidatePath("/clientes");
     } catch {
       // guard
     }

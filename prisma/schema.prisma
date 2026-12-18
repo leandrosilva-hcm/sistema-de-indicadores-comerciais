@@ -26,22 +26,41 @@ model MarketSegment {
   name     String    @unique
   active   Boolean   @default(true)
   projects Project[]
+  clients  Client[]
 
   @@map("market_segments")
 }
 
+model Client {
+  id        String          @id @default(uuid())
+  name      String          @unique
+  segmentId String?         @map("segment_id")
+  notes     String?
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  segment  MarketSegment?  @relation(fields: [segmentId], references: [id], onDelete: SetNull)
+  projects Project[]
+  contacts ClientContact[]
+
+  @@map("clients")
+}
+
 model Project {
   id                    String    @id @default(uuid())
+  clientId              String?   @map("client_id")
   companyName           String    @map("company_name")
   projectName           String    @map("project_name")
   segmentId             String?   @map("segment_id")
   ownerId               String    @map("owner_id")
   stage                 String    @default("mapeamento_inicial") // 'mapeamento_inicial', 'contato_engenharia', 'em_homologacao', 'aguardando_carta', 'proposta_apresentada', 'fechado_declinado'
+  position              Int       @default(0)
   estimatedValue        Float?    @map("estimated_value")
   bidInvitationForecast DateTime? @map("bid_invitation_forecast")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at")
 
+  client       Client?          @relation(fields: [clientId], references: [id], onDelete: SetNull)
   segment      MarketSegment?   @relation(fields: [segmentId], references: [id], onDelete: SetNull)
   owner        User             @relation("ProjectOwner", fields: [ownerId], references: [id])
   contacts     ClientContact[]
@@ -52,16 +71,19 @@ model Project {
 }
 
 model ClientContact {
-  id           String   @id @default(uuid())
-  projectId    String   @map("project_id")
-  name         String
-  email        String?
-  phone        String?
-  department   String?
-  decisionRole String?  @map("decision_role")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid())
+  clientId      String?  @map("client_id")
+  projectId     String?  @map("project_id")
+  name          String
+  email         String?
+  phone         String?
+  department    String?
+  decisionRole  String?  @map("decision_role")
+  isCentralized Boolean  @default(false) @map("is_centralized")
+  createdAt     DateTime @default(now()) @map("created_at")
 
-  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  client       Client?          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project      Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
   interactions InteractionLog[]
 
   @@map("client_contacts")
